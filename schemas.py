@@ -1,46 +1,6 @@
-<<<<<<< HEAD
-# schemas.py
-from datetime import datetime
-from typing import Optional
-from pydantic import BaseModel
-
-
-class UserCreate(BaseModel):
-  username: str
-  email: str
-  password: str
-
-
-class UserResponse(BaseModel):
-  user_id: int
-  username: str
-  email: str
-  created_at: datetime
-
-  class Config:
-    from_attributes = True
-
-
-class UserUpdate(BaseModel):
-  username: Optional[str] = None
-  email: Optional[str] = None
-
-
-class PasswordChange(BaseModel):
-  current_password: str
-  new_password: str
-
-
-class ForgotPasswordRequest(BaseModel):
-  email: str
-
-
-class ResetPasswordRequest(BaseModel):
-  token: str
-  new_password: str
-=======
-from datetime import date , datetime 
-from pydantic import BaseModel, ConfigDict , EmailStr
+from datetime import date, datetime
+from typing import Any, Optional
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 class DocumentCreate(BaseModel):
@@ -65,21 +25,57 @@ class DocumentCreate(BaseModel):
 
 class DocumentResponse(DocumentCreate):
     document_id: int
+    user_id: int | None = None
+    status: str = "Processing"
+    error_code: str | None = None
+    error_message: str | None = None
+    ai_result: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class UserCreate(BaseModel):
-    username: str
+    username: str = Field(..., min_length=3, max_length=100)
     email: EmailStr
-    password: str
+    password: str = Field(..., min_length=6)
 
 
 class UserResponse(BaseModel):
     user_id: int
     username: str
     email: EmailStr
+    is_verified: bool
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
->>>>>>> 6ac0f8c961c53d812e462cc1e87967411bed915a
+
+
+class UserUpdate(BaseModel):
+    username: Optional[str] = Field(default=None, min_length=3, max_length=100)
+    email: Optional[EmailStr] = None
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str = Field(..., min_length=6)
+
+
+class VerifyOTPRequest(BaseModel):
+    email: EmailStr
+    otp: str = Field(..., min_length=4, max_length=10)
+
+
+class ResendOTPRequest(BaseModel):
+    email: EmailStr
+
+
+class OTPActionResponse(BaseModel):
+    message: str
+    email: EmailStr
+    is_verified: bool | None = None
+
+
+class ErrorResponse(BaseModel):
+    error_code: str
+    message: str
+    details: dict[str, Any] | None = None

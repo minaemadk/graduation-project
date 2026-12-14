@@ -1,90 +1,77 @@
-import os
-import uuid
-from fastapi import APIRouter, Depends, UploadFile, File, status, HTTPException
-from PIL import Image
-from io import BytesIO
 from auth import get_current_user
+from database import get_db
+from document_service import process_document_workflow, validate_and_save_image
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from models import Document, User
+from schemas import DocumentResponse
+from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
 
-UPLOAD_DIR = "uploaded_documents"
-MAX_FILE_SIZE_MB = 10
-ALLOWED_EXTENSIONS = {"image/png", "image/jpeg"}
-ALLOWED_EXTENSIONS_EXT = {".png", ".jpg", ".jpeg"}
 
-os.makedirs(UPLOAD_DIR, exist_ok=True)
-
-async def validate_and_save_image(file: UploadFile) -> dict:
-    if file.content_type not in ALLOWED_EXTENSIONS:
+def _get_verified_user(db: Session, email: str) -> User:
+    user = db.query(User).filter(User.email == email).first()
+    if not user:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="رفض: الملف المرفوع ليس بصيغة PNG أو JPG صالحة."
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User account not found",
         )
-
-    contents = await file.read()
-    
-    file_size_mb = len(contents) / (1024 * 1024)
-    if file_size_mb > MAX_FILE_SIZE_MB:
+    if not user.is_verified:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="رفض: حجم الملف يتعدى الحد الأقصى المسموح به وهو 10 ميجابايت."
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Email is not verified",
         )
+    return user
 
-    try:
-        image = Image.open(BytesIO(contents))
-        image.verify()
-    except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="رفض: الصورة تالفة، غير قابلة للقراءة، أو الملف مزيف."
-        )
 
-    image = Image.open(BytesIO(contents))
-    file_extension = os.path.splitext(file.filename)[1].lower()
-    
-    if file_extension not in ALLOWED_EXTENSIONS_EXT:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="رفض: امتداد الملف غير متوافق."
-        )
-
-    unique_filename = f"{uuid.uuid4()}{file_extension}"
-    file_path = os.path.join(UPLOAD_DIR, unique_filename)
-
-    try:
-        with open(file_path, "wb") as buffer:
-            buffer.write(contents)
-    except Exception:
-        if os.path.exists(file_path):
-            os.remove(file_path)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="خطأ في حفظ الملف على السيرفر."
-        )
-
-    return {
-        "file_name": unique_filename,
-        "original_name": file.filename,
-        "file_path": file_path,
-        "file_type": file.content_type,
-        "file_size": len(contents)
-    }
-
-@router.post("/upload", status_code=status.HTTP_201_CREATED)
+@router.post("/upload", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
 async def upload_document(
     file: UploadFile = File(...),
-    current_user: str = Depends(get_current_user)
+    document_type: str = Form("id_card"),
+    current_user_email: str = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     if not file or not file.filename:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="رفض: لم يتم إرسال أي ملف."
+            detail="رفض: لم يتم إرسال أي ملف.",
         )
-    
-    result = await validate_and_save_image(file)
-    
-    return {
-        "message": "تم رفع وفحص وحفظ الصورة بنجاح",
-        "user": current_user,
-        "data": result
-    }
+
+    user = _get_verified_user(db, current_user_email)
+    saved_file = await validate_and_save_image(file)
+
+    new_doc = Document(
+        user_id=user.user_id,
+        document_type=document_type,
+        image_path=saved_file["file_path"],
+        status="Processing",
+        error_code=None,
+        error_message=None,
+    )
+    db.add(new_doc)
+    db.commit()
+    db.refresh(new_doc)
+
+    processed_doc = process_document_workflow(db=db, doc=new_doc)
+    return processed_doc
+
+
+@router.get("/{document_id}", response_model=DocumentResponse)
+def get_document_status(
+    document_id: int,
+    current_user_email: str = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    user = _get_verified_user(db, current_user_email)
+    doc = db.query(Document).filter(Document.document_id == document_id).first()
+    if not doc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found",
+        )
+    if doc.user_id != user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to access this document",
+        )
+    return doc

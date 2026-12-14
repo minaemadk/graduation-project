@@ -1,26 +1,39 @@
-<<<<<<< HEAD
-# models.py
-from datetime import datetime
-from sqlalchemy import Column, DateTime, Integer, String
-from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    Unicode,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import declarative_base, relationship
 
 Base = declarative_base()
 
 
 class User(Base):
-  __tablename__ = "users"
+    __tablename__ = "User"
+    __table_args__ = (
+        UniqueConstraint("username", name="UQ_User_Username"),
+        UniqueConstraint("email", name="UQ_User_Email"),
+        {"schema": "dbo"},
+    )
 
-  user_id = Column(Integer, primary_key=True, index=True, autoincrement=True)
-  username = Column(String(50), unique=True, index=True, nullable=False)
-  email = Column(String(100), unique=True, index=True, nullable=False)
-  hashed_password = Column(String(255), nullable=False)
-  created_at = Column(DateTime, default=datetime.utcnow)
-=======
-from sqlalchemy import Column, Integer, String, Unicode, Date
-from sqlalchemy.orm import declarative_base
-from sqlalchemy import DateTime, func, UniqueConstraint
+    user_id = Column(Integer, primary_key=True, autoincrement=True)
+    username = Column(String(100), nullable=False)
+    email = Column(String(255), nullable=False)
+    hashed_password = Column(String(255), nullable=False)
+    is_verified = Column(Boolean, nullable=False, default=False, server_default="0")
+    otp_code = Column(String(10), nullable=True)
+    otp_expires_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False, server_default=func.sysdatetime())
 
-Base = declarative_base()
+    documents = relationship("Document", back_populates="user")
 
 
 class Document(Base):
@@ -28,6 +41,8 @@ class Document(Base):
     __table_args__ = {"schema": "dbo"}
 
     document_id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("dbo.User.user_id"), nullable=True, index=True)
+
     document_type = Column(String(30), nullable=False)
     document_number = Column(String(50), nullable=True)
     first_name = Column(Unicode(100), nullable=True)
@@ -46,17 +61,10 @@ class Document(Base):
     weight = Column(Unicode(20), nullable=True)
     height = Column(Unicode(20), nullable=True)
 
-class User(Base):
-    __tablename__ = "User"
-    __table_args__ = (
-        UniqueConstraint("username", name="UQ_User_Username"),
-        UniqueConstraint("email", name="UQ_User_Email"),
-        {"schema": "dbo"},
-    )
+    status = Column(String(20), nullable=False, default="Processing", server_default="Processing")
+    error_code = Column(String(50), nullable=True)
+    error_message = Column(Unicode(500), nullable=True)
+    ai_result = Column(Text, nullable=True)
+    updated_at = Column(DateTime, nullable=True, onupdate=func.sysdatetime())
 
-    user_id = Column(Integer, primary_key=True, autoincrement=True)
-    username = Column(String(100), nullable=False)
-    email = Column(String(255), nullable=False)
-    hashed_password = Column(String(255), nullable=False)
-    created_at = Column(DateTime, nullable=False, server_default=func.sysdatetime())
->>>>>>> 6ac0f8c961c53d812e462cc1e87967411bed915a
+    user = relationship("User", back_populates="documents")

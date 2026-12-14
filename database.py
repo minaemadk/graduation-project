@@ -1,16 +1,21 @@
-
 import os
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker
 
+DB_HOST = os.getenv("DB_HOST", r"localhost\SQLEXPRESS")
+DB_NAME = os.getenv("DB_NAME", "DocVerifyDb")
+DB_USER = os.getenv("DB_USER", "docverify_user")
+DB_PASSWORD = os.getenv("DB_PASSWORD", "StrongPassword123!")
+
 connection_url = URL.create(
     "mssql+mssqlpython",
-    host=os.getenv("DB_HOST", "DESKTOP-4D9N2TE"),
-    database=os.getenv("DB_NAME", "DocVerifyDb"),
+    username=DB_USER,
+    password=DB_PASSWORD,
+    host=DB_HOST,
+    database=DB_NAME,
     query={
-        "trusted_connection": "yes",
         "TrustServerCertificate": "yes",
     },
 )

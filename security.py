@@ -1,60 +1,93 @@
-<<<<<<< HEAD
-# security.py
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+import os
+import secrets
+import smtplib
+
+import bcrypt
 from jose import jwt
-from passlib.context import CryptContext
 
-SECRET_KEY = "YOUR_SUPER_SECRET_KEY_HERE"  # ضع مفتاح سري خاص بك هنا
+SECRET_KEY = os.getenv("SECRET_KEY", "CHANGE_THIS_SUPER_SECRET_KEY_IN_ENV")
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 30
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
+OTP_EXPIRE_MINUTES = int(os.getenv("OTP_EXPIRE_MINUTES", "10"))
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+def _to_bcrypt_bytes(password: str) -> bytes:
+    return password.encode("utf-8")[:72]
 
 
 def get_password_hash(password: str) -> str:
-  return pwd_context.hash(password)
+    hashed = bcrypt.hashpw(_to_bcrypt_bytes(password), bcrypt.gensalt())
+    return hashed.decode("utf-8")
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-  return pwd_context.verify(plain_password, hashed_password)
+    if not plain_password or not hashed_password:
+        return False
+    try:
+        return bcrypt.checkpw(
+            _to_bcrypt_bytes(plain_password),
+            hashed_password.encode("utf-8"),
+        )
+    except ValueError:
+        return False
 
 
-def create_access_token(data: dict, expires_delta: timedelta | None = None):
-  to_encode = data.copy()
-  expire = datetime.utcnow() + (
-      expires_delta
-      if expires_delta
-      else timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-  )
-  to_encode.update({"exp": expire})
-=======
-# security.py
-from datetime import datetime, timedelta
-from jose import jwt
-from passlib.context import CryptContext
-
-SECRET_KEY = "YOUR_SUPER_SECRET_KEY_HERE"  # ضع مفتاح سري خاص بك هنا
-ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 30
-
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
+    to_encode = data.copy()
+    expire = datetime.now(timezone.utc) + (
+        expires_delta if expires_delta else timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    )
+    to_encode.update({"exp": expire})
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 
-def get_password_hash(password: str) -> str:
-  return pwd_context.hash(password)
+def generate_otp(length: int = 6) -> str:
+    upper_bound = 10**length
+    return f"{secrets.randbelow(upper_bound):0{length}d}"
 
 
-def verify_password(plain_password: str, hashed_password: str) -> bool:
-  return pwd_context.verify(plain_password, hashed_password)
+def get_otp_expiry(minutes: int = OTP_EXPIRE_MINUTES) -> datetime:
+    return datetime.now(timezone.utc) + timedelta(minutes=minutes)
 
 
-def create_access_token(data: dict, expires_delta: timedelta | None = None):
-  to_encode = data.copy()
-  expire = datetime.utcnow() + (
-      expires_delta
-      if expires_delta
-      else timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-  )
-  to_encode.update({"exp": expire})
->>>>>>> 6ac0f8c961c53d812e462cc1e87967411bed915a
-  return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+def is_otp_expired(expires_at: datetime | None) -> bool:
+    if expires_at is None:
+        return True
+    now = datetime.now(timezone.utc)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return now > expires_at
+
+
+def send_otp_email(to_email: str, otp_code: str, username: str = "") -> None:
+    smtp_host = os.getenv("SMTP_HOST")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = os.getenv("SMTP_USER")
+    smtp_password = os.getenv("SMTP_PASSWORD")
+    smtp_from = os.getenv("SMTP_FROM", smtp_user or "noreply@graduation-project.local")
+
+    subject = "Verify Your Account - OTP Code"
+    greeting = f"Hi {username}," if username else "Hello,"
+    body = (
+        f"{greeting}\n\n"
+        f"Your verification OTP code is: {otp_code}\n"
+        f"This code expires in {OTP_EXPIRE_MINUTES} minutes.\n\n"
+        f"If you did not request this, please ignore this email."
+    )
+
+    if not smtp_host or not smtp_user or not smtp_password:
+        print(f"[DEV OTP] To: {to_email} | OTP: {otp_code} (expires in {OTP_EXPIRE_MINUTES}m)")
+        return
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = smtp_from
+    msg["To"] = to_email
+    msg.set_content(body)
+
+    with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
+        server.starttls()
+        server.login(smtp_user, smtp_password)
+        server.send_message(msg)
